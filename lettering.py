@@ -282,18 +282,18 @@ def column_stitches(col, pull=0.12, min_w=1.2, extra=0.3, max_half=3.5):
     hw = [min(max(h + pull + extra / 2, min_w / 2), max_half) for h in col.h]
     n = len(c)
     out = []
-    # 1) base: caminhada central de ida (pontos de ~1.5 mm)
-    walk = [c[i] for i in range(0, n, max(1, int(1.5 / max(1e-6, math.dist(c[0], c[1]) if n > 1 else 1))))]
-    out += walk + [c[-1]]
-    # 2) volta: zigue-zague aberto (traço largo) ou nova caminhada central (traço fino)
-    if max(hw) >= 0.5:  # traço de 1 mm ou mais: base em zigue-zague (levanta o ponto cheio)
-        stride = max(1, int(round(1.4 / max(1e-6, math.dist(c[0], c[1])))))
-        for j, i in enumerate(range(n - 1, -1, -stride)):
-            nx, ny = _normal(c, i); s = hw[i] * 0.6 * (1 if j % 2 else -1)
-            out.append((c[i][0] + nx * s, c[i][1] + ny * s))
-        out.append(c[0])
-    else:
-        out += walk[::-1] + [c[0]]
+    # 1-2) base pelas bordas (não espeta o meio do traço): ida por um lado, volta pelo outro.
+    # Fica escondida embaixo do ponto cheio e levanta o bordado (volume).
+    stride = max(1, int(1.5 / max(1e-6, math.dist(c[0], c[1]) if n > 1 else 1)))
+    idx = list(range(0, n, stride))
+    if idx[-1] != n - 1:
+        idx.append(n - 1)
+
+    def edge(i, side):
+        nx, ny = _normal(c, i); s = side * max(0.0, hw[i] - 0.25) * 0.85
+        return (c[i][0] + nx * s, c[i][1] + ny * s)
+    out += [edge(i, 1) for i in idx]
+    out += [edge(i, -1) for i in idx[::-1]]
     # 3) ponto cheio de ida (termina na ponta oposta)
     for i in range(n):
         nx, ny = _normal(c, i); s = hw[i] if i % 2 else -hw[i]
@@ -526,11 +526,17 @@ def _order_line(todo, style=None):
     return seq
 
 
-def _inside(mask, a, b):
-    n = max(2, int(math.dist(a, b) / 0.3))
+def _inside(mask, a, b, done=None):
+    """A viagem a->b fica dentro do desenho e (se `done`) não passa por cima do que já foi bordado."""
+    L = math.dist(a, b)
+    n = max(2, int(L / 0.3))
     for i in range(n + 1):
         x = a[0] + (b[0] - a[0]) * i / n; y = a[1] + (b[1] - a[1]) * i / n
-        if not mask[min(mask.shape[0] - 1, max(0, int(y * PX))), min(mask.shape[1] - 1, max(0, int(x * PX)))]:
+        iy = min(mask.shape[0] - 1, max(0, int(y * PX))); ix = min(mask.shape[1] - 1, max(0, int(x * PX)))
+        if not mask[iy, ix]:
+            return False
+        # perto das pontas é normal encostar no ponto cheio que acabou de ser feito
+        if done is not None and 0.6 < L * i / n < L - 0.6 and done[iy, ix]:
             return False
     return True
 
@@ -545,6 +551,7 @@ def to_pattern(seq, mask, color_hex, name="Linha"):
     pat.add_thread(t)
     last = None
     prev_pt = None
+    done = np.zeros_like(mask)   # o que já foi bordado (para a viagem não espetar por cima)
 
     def stitch(p):
         pat.add_stitch_absolute(pe.STITCH, *p)
@@ -571,7 +578,7 @@ def to_pattern(seq, mask, color_hex, name="Linha"):
             a_mm = (last[0] / 10 + mx, last[1] / 10 + my); b_mm = r[0]
             if d <= 10:                                   # até 1 mm: emenda direto
                 stitch(R[0])
-            elif d <= 70 and _inside(mask, a_mm, b_mm):   # viagem por dentro da letra
+            elif d <= 70 and _inside(mask, a_mm, b_mm, done):   # viagem por dentro, só onde ainda não tem ponto
                 n = int(math.ceil(d / 20))
                 for i in range(1, n + 1):
                     stitch((last[0] + (R[0][0] - last[0]) * i / n, last[1] + (R[0][1] - last[1]) * i / n))
@@ -584,6 +591,8 @@ def to_pattern(seq, mask, color_hex, name="Linha"):
             stitch(p)
         prev_pt = R[-2] if len(R) > 1 else prev_pt
         last = R[-1]
+        cv2.polylines(done, [np.array([(int(x * PX), int(y * PX)) for x, y in r], np.int32)], False, 1,
+                      max(1, int(0.4 * PX)))
     tie(last, prev_pt or last)
     pat.add_stitch_absolute(pe.TRIM, *last)
     pat.add_stitch_absolute(pe.END, *last)
