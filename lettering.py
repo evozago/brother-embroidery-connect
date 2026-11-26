@@ -29,6 +29,7 @@ Requer: pip3 install -r requirements-letreiro.txt
 import argparse
 import io
 import math
+import unicodedata
 import os
 
 import numpy as np
@@ -547,7 +548,9 @@ def to_pattern(seq, mask, color_hex, name="Linha"):
     mx = min(p[0] for p in pts_all); my = min(p[1] for p in pts_all)
     T = lambda p: ((p[0] - mx) * 10, (p[1] - my) * 10)  # décimos de mm, origem no canto
     pat = pe.EmbPattern()
-    t = pe.EmbThread(); t.color = int(color_hex.lstrip("#"), 16); t.description = name
+    t = pe.EmbThread(); t.color = int(color_hex.lstrip("#"), 16)
+    # sem acento: nome com acento desalinha a lista de cores dentro do .pes
+    t.description = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
     pat.add_thread(t)
     last = None
     prev_pt = None
